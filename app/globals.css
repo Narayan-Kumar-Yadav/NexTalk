@@ -1,0 +1,118 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/*
+  NexTalk design tokens.
+  Light + dark values come straight from the design spec —
+  dark bg #0B0D12, surface #12151C, primary #22C55E, etc.
+*/
+@layer base {
+  :root {
+    --background: 0 0% 100%; /* #FFFFFF */
+    --surface: 210 40% 98%; /* #F8FAFC */
+    --muted: 210 40% 96%; /* #F1F5F9 */
+    --muted-foreground: 215 16% 47%; /* #64748B */
+    --border: 214 32% 91%; /* #E2E8F0 */
+    --foreground: 221 39% 11%; /* #111827 */
+    --subtext: 215 16% 47%;
+    --primary: 142 71% 45%; /* #22C55E */
+    --primary-foreground: 0 0% 100%;
+    --destructive: 0 72% 51%;
+    --destructive-foreground: 0 0% 100%;
+    --ring: 142 71% 45%;
+
+    /* Geist loads under --font-geist-sans; alias it for the token system */
+    --font-geist: var(--font-geist-sans);
+  }
+
+  .dark {
+    --background: 223 24% 6%; /* #0B0D12 */
+    --surface: 222 22% 9%; /* #12151C */
+    --muted: 223 21% 13%; /* #1B1F29 */
+    --muted-foreground: 215 14% 65%; /* #9AA4B2 */
+    --border: 223 19% 18%; /* #262B38 */
+    --foreground: 216 33% 97%; /* #F5F7FA */
+    --subtext: 215 14% 65%;
+    --primary: 142 71% 45%;
+    --primary-foreground: 144 80% 8%;
+    --destructive: 0 63% 52%;
+    --destructive-foreground: 0 0% 100%;
+    --ring: 142 71% 45%;
+  }
+
+  * {
+    @apply border-border;
+  }
+
+  html {
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  body {
+    @apply bg-background text-foreground font-sans antialiased;
+    text-rendering: optimizeLegibility;
+  }
+
+  /* Theme flips should feel intentional, not jarring */
+  body,
+  .theme-transition * {
+    transition:
+      background-color 180ms ease,
+      border-color 180ms ease;
+  }
+
+  ::selection {
+    background: hsl(var(--primary) / 0.25);
+  }
+}
+
+@layer utilities {
+  /* Slim, unobtrusive scrollbars (chat lists live and die by this) */
+  .scrollbar-thin {
+    scrollbar-width: thin;
+    scrollbar-color: hsl(var(--border)) transparent;
+  }
+  .scrollbar-thin::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+  }
+  .scrollbar-thin::-webkit-scrollbar-thumb {
+    background: hsl(var(--border));
+    border-radius: 3px;
+  }
+  .scrollbar-thin::-webkit-scrollbar-track {
+    background: transparent;
+  }
+
+  /* Keyboard-only focus ring */
+  .focus-ring {
+    @apply focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60 focus-visible:ring-offset-2 focus-visible:ring-offset-background;
+  }
+
+  /* Typing wave animation (used by TypingIndicator) */
+  @keyframes typing-wave {
+    0%, 60%, 100% { transform: translateY(0); opacity: 0.55; }
+    30% { transform: translateY(-4px); opacity: 1; }
+  }
+  .typing-dot {
+    animation: typing-wave 1.2s infinite ease-in-out;
+  }
+
+  /* Safe area utility for mobile composer above keyboard */
+  .pb-safe {
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+  }
+}
+
+/* Respect reduced-motion preference — kill all transitions and animations */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

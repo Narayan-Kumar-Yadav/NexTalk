@@ -1,0 +1,157 @@
+rules_version = '2';
+
+// NexTalk Firestore security rules — Spark-plan compatible (rules are free).
+// Deploy with:  firebase deploy --only firestore:rules
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+    function isOwner(uid) {
+      return isSignedIn() && request.auth.uid == uid;
+    }
+
+    // ---- User profiles -----------------------------------------------------
+    // Readable by any signed-in user (search + chat need this).
+    // Only the owner may create or edit their own document.
+    match /users/{uid} {
+      allow read: if isSignedIn();
+      allow create, update: if isOwner(uid) &&
+                               request.resource.data.uid == uid;
+      allow delete: if false;
+
+      // ---- Notifications (per-user subcollection) --------------------------
+      // users/{uid}/notifications/{id}. Owner reads/updates(mark read)/deletes.
+      // Any signed-in user may CREATE a notification addressed to this user,
+      // but only with themselves as the actor — that's how "X sent you a
+      // request" / "X accepted" get delivered cross-user.
+      match /notifications/{notifId} {
+        allow read, update, delete: if isOwner(uid);
+        allow create: if isSignedIn() &&
+                         request.resource.data.actorUid == request.auth.uid;
+      }
+    }
+
+    // ---- Username reverse-index --------------------------------------------
+    // usernames/{username} -> { uid }. This is the single source of truth
+    // for uniqueness.
+    match /usernames/{username} {
+      allow read: if isSignedIn();
+
+      // Claim a free handle: the doc must not exist yet (create) and must
+      // point at the caller.
+      allow create: if isSignedIn() &&
+                       request.resource.data.uid == request.auth.uid;
+
+      // Re-write your own mapping (idempotent retries) — cannot steal.
+      allow update: if isSignedIn() &&
+                       resource.data.uid == request.auth.uid &&
+                       request.resource.data.uid == request.auth.uid;
+
+      // Release a handle you own (used when switching usernames).
+      allow delete: if isSignedIn() &&
+                       resource.data.uid == request.auth.uid;
+    }
+
+    // ---- Chat requests -----------------------------------------------------
+    // chatRequests/{pairId} where pairId = sort(fromUid,toUid).join("__").
+    // Only pending requests are ever stored; accept/decline/cancel delete them.
+    match /chatRequests/{pairId} {
+      // Allow read if:
+      //   • the doc doesn't exist yet (existence check before send), OR
+      //   • the caller is the sender (fromUid query), OR
+      //   • the caller is the receiver (toUid query)
+      // This lets both subscribeToIncomingRequests and subscribeToOutgoingRequests
+      // work without a composite index, and lets sendChatRequest do its
+      // duplicate-check getDoc safely.
+      allow read: if isSignedIn() && (
+                     resource == null ||
+                     resource.data.fromUid == request.auth.uid ||
+                     resource.data.toUid   == request.auth.uid
+                  );
+
+      // Only the sender may create, only toward someone else, size-2 pair.
+      allow create: if isSignedIn() &&
+                       request.resource.data.fromUid == request.auth.uid &&
+                       request.resource.data.toUid   != request.auth.uid &&
+                       request.auth.uid in request.resource.data.participants &&
+                       request.resource.data.participants.size() == 2;
+
+      // Requests are immutable; lifecycle is create → delete.
+      allow update: if false;
+
+      // Either party may delete: sender cancels, receiver accepts/declines.
+      allow delete: if isSignedIn() && (
+                       resource.data.fromUid == request.auth.uid ||
+                       resource.data.toUid   == request.auth.uid
+                    );
+    }
+
+    // ---- Chats -------------------------------------------------------------
+    // A 1:1 chat. Only the two participants can read it; either may create it
+    // (they must include themselves) and update its metadata.
+    match /chats/{chatId} {
+      function isParticipant() {
+        return isSignedIn() &&
+               resource != null &&
+               request.auth.uid in resource.data.participants;
+      }
+      function willBeParticipant() {
+        return isSignedIn() &&
+               request.auth.uid in request.resource.data.participants &&
+               request.resource.data.participants.size() == 2;
+      }
+
+      // resource == null lets a client safely check chat existence without a
+      // permission error (fixes the read-before-write crash class entirely).
+      allow read: if isSignedIn() && (resource == null || isParticipant());
+      allow create: if willBeParticipant();
+      allow update: if isParticipant();
+      allow delete: if false;
+
+      // ---- Messages --------------------------------------------------------
+      match /messages/{messageId} {
+        function parentParticipants() {
+          return get(/databases/$(database)/documents/chats/$(chatId)).data.participants;
+        }
+        function inChat() {
+          return isSignedIn() &&
+                 request.auth.uid in parentParticipants();
+        }
+
+        allow read: if inChat();
+
+        // Sender can create any message type (text, image, file).
+        allow create: if inChat() &&
+                         request.resource.data.senderId == request.auth.uid &&
+                         request.resource.data.messageType in ["text", "image", "file"];
+
+        // Any participant may update — covers:
+        //   • receiver stamping deliveredAt / seenAt
+        //   • sender editing cipherText (editedAt will also be set)
+        //   • either party toggling reactions (reactions map)
+        //   • sender soft-deleting for everyone (deletedForEveryone)
+        //   • either party appending to deletedBy (delete for me)
+        //   • either party writing mediaUrl (upload completion)
+        // The senderId field must never change.
+        allow update: if inChat() &&
+                         request.resource.data.senderId == resource.data.senderId;
+
+        allow delete: if false;
+      }
+
+      // ---- Typing (ephemeral) ---------------------------------------------
+      // One doc per user: typing/{uid}. You may only write your own.
+      match /typing/{uid} {
+        function inChatT() {
+          return isSignedIn() &&
+                 request.auth.uid in
+                   get(/databases/$(database)/documents/chats/$(chatId)).data.participants;
+        }
+        allow read: if inChatT();
+        allow write: if inChatT() && request.auth.uid == uid;
+      }
+    }
+  }
+}
