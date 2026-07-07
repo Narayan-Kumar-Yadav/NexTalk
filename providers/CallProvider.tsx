@@ -23,8 +23,11 @@ import { playIncomingRing, playOutgoingRing } from "@/lib/audio-effects";
 import { CallContext, type CallContextValue } from "@/hooks/use-call";
 
 export function CallProvider({ children }: { children: React.ReactNode }) {
-  const { profile: myProfile } = useAuth();
-  const myUid = myProfile?.uid ?? "";
+  const { profile: myProfile, user } = useAuth();
+  // Use Firebase Auth user.uid directly — always available synchronously once
+  // authenticated. myProfile?.uid comes from Firestore and may be "" before
+  // the profile document loads, which would make callerId="" fail the security rule.
+  const myUid = user?.uid ?? "";
 
   const [call, setCall] = React.useState<CallDoc | null>(null);
   const [callState, setCallState] = React.useState<CallContextValue["callState"]>("idle");
@@ -330,76 +333,113 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
   };
 
   const startCall = async (receiverUid: string, otherProfile: PublicProfile) => {
+    // ── Guard: must have a real UID from Firebase Auth ───────────────────────
+    if (!myUid) {
+      console.error("[NexTalk] startCall: myUid is empty — user not authenticated.");
+      toast.error("You must be signed in to make a call.");
+      return;
+    }
+
+    setCallState("connecting");
+
+    // ── Step 1: Microphone access ────────────────────────────────────────────
+    let stream: MediaStream;
     try {
-      setCallState("connecting");
+      stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
+    } catch (micErr: unknown) {
+      const e = micErr as DOMException;
+      console.error("[NexTalk] Microphone access failed:", e);
+      console.error("[NexTalk] error.name:", e.name);
+      console.error("[NexTalk] error.message:", e.message);
+      toast.error(`Microphone access failed: ${e.name} — ${e.message}`);
+      setCallState("idle");
+      return;
+    }
+    localStreamRef.current = stream;
+    setLocalStream(stream);
 
-      // Obtain audio input tracks
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
-      localStreamRef.current = stream;
-      setLocalStream(stream);
+    // ── Step 2: Create Firestore call document ───────────────────────────────
+    const callDocRef = doc(collection(db, "calls"));
+    const callId = callDocRef.id;
 
-      // Setup document paths
-      const callDocRef = doc(collection(db, "calls"));
-      const callId = callDocRef.id;
+    const callObj: CallDoc = {
+      id: callId,
+      callerId: myUid,
+      callerName: myProfile?.displayName || "Caller",
+      callerPhotoURL: myProfile?.photoURL || null,
+      receiverId: receiverUid,
+      receiverName: otherProfile.displayName,
+      receiverPhotoURL: otherProfile.photoURL,
+      status: "ringing",
+      offer: null,
+      createdAt: serverTimestamp() as any,
+    };
 
-      // ── IMPORTANT: Write the call document to Firestore FIRST ──────────────
-      // ICE candidates are written to calls/{callId}/candidates/ via addDoc().
-      // The security rule for candidates verifies senderId == request.auth.uid
-      // (no parent get() needed), but the parent call document must exist before
-      // the receiver's onSnapshot on candidates tries to read them.
-      // We create a placeholder here with status "connecting" then update to
-      // "ringing" once the WebRTC offer is ready.
-      const callObj: CallDoc = {
-        id: callId,
-        callerId: myUid,
-        callerName: myProfile?.displayName || "Caller",
-        callerPhotoURL: myProfile?.photoURL || null,
-        receiverId: receiverUid,
-        receiverName: otherProfile.displayName,
-        receiverPhotoURL: otherProfile.photoURL,
-        status: "ringing",
-        offer: null,
-        createdAt: serverTimestamp() as any,
-      };
-
-      // Write call doc before WebRTC (so candidates subcollection parent exists)
+    try {
       await setDoc(callDocRef, callObj);
-      setCall(callObj);
+      console.log(`[NexTalk] Created call document: calls/${callId}`);
+    } catch (createErr: unknown) {
+      const e = createErr as Error;
+      console.error(`[NexTalk] Failed to create call document at calls/${callId}:`, e);
+      console.error("[NexTalk] error.name:", e.name);
+      console.error("[NexTalk] error.message:", e.message);
+      toast.error(`Failed to create call: ${e.name} — ${e.message}`);
+      cleanupCall();
+      return;
+    }
+    setCall(callObj);
 
-      // Initialize WebRTC — ICE candidates will now fire AFTER the call doc exists
-      const pc = createPeerConnection(callId, receiverUid);
+    // ── Step 3: Initialize WebRTC peer connection ────────────────────────────
+    // ICE candidates will now write to calls/${callId}/candidates — safe because
+    // the parent call document was just committed above.
+    const pc = createPeerConnection(callId, receiverUid);
 
-      // Formulate WebRTC offer description
-      const offer = await pc.createOffer({
-        offerToReceiveAudio: true,
-        offerToReceiveVideo: false,
-      });
+    // ── Step 4: Create WebRTC offer and set local description ────────────────
+    let offer: RTCSessionDescriptionInit;
+    try {
+      offer = await pc.createOffer({ offerToReceiveAudio: true, offerToReceiveVideo: false });
       await pc.setLocalDescription(offer);
+      console.log("[NexTalk] WebRTC offer created and set as local description.");
+    } catch (offerErr: unknown) {
+      const e = offerErr as Error;
+      console.error("[NexTalk] Failed to create WebRTC offer:", e);
+      toast.error(`WebRTC offer failed: ${e.name} — ${e.message}`);
+      cleanupCall();
+      return;
+    }
 
-      // Update the call doc with the SDP offer and flip status to ringing
+    // ── Step 5: Write SDP offer to Firestore call document ───────────────────
+    try {
       await updateDoc(callDocRef, {
         offer: { type: offer.type!, sdp: offer.sdp! },
         status: "ringing",
       });
-
-      setCallState("ringing_outgoing");
-      stopCallingSoundRef.current = playOutgoingRing();
-
-      // Setup ringing timeout limit
-      ringTimeoutRef.current = setTimeout(() => {
-        if (currentCallRef.current?.id === callId && currentCallRef.current.status === "ringing") {
-          updateDoc(doc(db, "calls", callId), {
-            status: "missed",
-            endedAt: serverTimestamp(),
-          }).catch(() => {});
-          toast.info("Call not answered.");
-        }
-      }, 45000);
-    } catch (err) {
-      console.error("Failed to start call:", err);
-      toast.error("Could not access microphone.");
+      console.log(`[NexTalk] Wrote SDP offer to calls/${callId}.`);
+    } catch (offerWriteErr: unknown) {
+      const e = offerWriteErr as Error;
+      console.error(`[NexTalk] Failed to write offer SDP to calls/${callId}:`, e);
+      console.error("[NexTalk] error.name:", e.name);
+      console.error("[NexTalk] error.message:", e.message);
+      toast.error(`Failed to write offer: ${e.name} — ${e.message}`);
       cleanupCall();
+      return;
     }
+
+    setCallState("ringing_outgoing");
+    stopCallingSoundRef.current = playOutgoingRing();
+
+    // ── Step 6: Set ringing timeout ──────────────────────────────────────────
+    ringTimeoutRef.current = setTimeout(() => {
+      if (currentCallRef.current?.id === callId && currentCallRef.current.status === "ringing") {
+        updateDoc(doc(db, "calls", callId), {
+          status: "missed",
+          endedAt: serverTimestamp(),
+        }).catch((e: Error) => {
+          console.warn(`[NexTalk] Failed to mark call ${callId} as missed:`, e.message);
+        });
+        toast.info("Call not answered.");
+      }
+    }, 45000);
   };
 
   const acceptCall = async () => {
@@ -408,7 +448,16 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
       setCallState("connecting");
       stopCallingSoundRef.current?.();
 
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
+      let stream: MediaStream;
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
+      } catch (micErr: unknown) {
+        const e = micErr as DOMException;
+        console.error("[NexTalk] getUserMedia failed in acceptCall:", e);
+        console.error("[NexTalk] error.name:", e.name);
+        console.error("[NexTalk] error.message:", e.message);
+        throw micErr;
+      }
       localStreamRef.current = stream;
       setLocalStream(stream);
 
@@ -428,9 +477,12 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
       });
 
       setCallState("connected");
-    } catch (err) {
-      console.error("Failed to accept call:", err);
-      toast.error("Could not access microphone.");
+    } catch (err: unknown) {
+      const e = err as DOMException;
+      console.error("[NexTalk] acceptCall failed:", e);
+      console.error("[NexTalk] error.name:", e?.name);
+      console.error("[NexTalk] error.message:", e?.message);
+      toast.error(`Microphone error: ${e?.name ?? "Unknown"} — ${e?.message ?? "Could not access microphone."}`);
       rejectCall();
     }
   };
