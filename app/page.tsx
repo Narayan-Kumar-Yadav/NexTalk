@@ -102,14 +102,14 @@ export default function LandingPage() {
 
           <div className="relative z-10 mx-auto max-w-[1040px] px-6 pb-20 pt-24 md:pt-32">
             <div className="max-w-[560px] animate-fade-up">
-              <p className="mb-4 inline-flex items-center gap-2 rounded-full border border-border bg-surface px-3 py-1 text-xs text-subtext">
+              <p className="mb-4 inline-flex items-center gap-2 rounded-full border border-white/10 bg-white/5 px-3 py-1 text-xs text-white/80">
                 <span className="h-1.5 w-1.5 rounded-full bg-primary animate-pulse" />
                 Connect Beyond Numbers
               </p>
-              <h1 className="font-display text-4xl font-extrabold leading-[1.1] tracking-tight md:text-5xl bg-clip-text text-transparent bg-gradient-to-r from-foreground via-foreground/90 to-primary">
+              <h1 className="font-display text-4xl font-extrabold leading-[1.1] tracking-tight md:text-5xl bg-clip-text text-transparent bg-gradient-to-r from-white via-white/90 to-primary">
                 Messaging that starts with a name, not a number.
               </h1>
-              <p className="mt-5 max-w-[460px] text-[15px] leading-relaxed text-subtext">
+              <p className="mt-5 max-w-[460px] text-[15px] leading-relaxed text-white/70">
                 NexTalk is a real-time chat platform where your username is your
                 identity. Share it anywhere, talk to anyone — your phone number
                 stays yours.
@@ -118,7 +118,7 @@ export default function LandingPage() {
                 <Button size="lg" asChild>
                   <Link href="/register">Claim your username</Link>
                 </Button>
-                <Button size="lg" variant="ghost" asChild>
+                <Button size="lg" variant="ghost" className="text-white hover:bg-white/10 hover:text-white" asChild>
                   <Link href="/login">Sign in</Link>
                 </Button>
               </div>
