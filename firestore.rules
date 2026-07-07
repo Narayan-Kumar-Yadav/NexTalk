@@ -88,6 +88,28 @@ service cloud.firestore {
                     );
     }
 
+    // ---- Calls -------------------------------------------------------------
+    // Voice calls metadata. Only caller and receiver can read/write.
+    match /calls/{callId} {
+      function isCallParticipant() {
+        return isSignedIn() && (
+          resource.data.callerId == request.auth.uid ||
+          resource.data.receiverId == request.auth.uid
+        );
+      }
+      allow read: if isSignedIn() && (resource == null || isCallParticipant());
+      allow create: if isSignedIn() && request.resource.data.callerId == request.auth.uid;
+      allow update: if isCallParticipant() || (resource != null && request.auth.uid == resource.data.receiverId);
+      allow delete: if false;
+
+      // ICE candidates subcollection. Restrict to call participants only.
+      match /candidates/{candidateId} {
+        allow read, write: if isSignedIn() && 
+          (get(/databases/$(database)/documents/calls/$(callId)).data.callerId == request.auth.uid ||
+           get(/databases/$(database)/documents/calls/$(callId)).data.receiverId == request.auth.uid);
+      }
+    }
+
     // ---- Chats -------------------------------------------------------------
     // A 1:1 chat. Only the two participants can read it; either may create it
     // (they must include themselves) and update its metadata.

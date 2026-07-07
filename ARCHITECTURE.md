@@ -234,3 +234,52 @@ New exported functions, all Spark-compatible (no composite indices):
 - Tabbed media gallery: **Photos** (grid), **Files** (list with download), **Links** (URL cards).
 - Uses `MediaViewer` for full-screen photo inspection.
 
+---
+
+## Loop 5 — Voice Calling (WebRTC)
+
+Audio-only, 1-to-1 voice calling using WebRTC, compliant with the free Firebase Spark tier (no paid signaling, relay, or serverless functions).
+
+### Calls Schema (`types/call.ts`)
+Calls are managed under a top-level collection `calls/{callId}`:
+
+| Field | Type | Purpose |
+|---|---|---|
+| `callerId` / `receiverId` | `string` | UIDs of call participants |
+| `callerName` / `receiverName` | `string` | Display names for ringing/popup HUD |
+| `callerPhotoURL` / `receiverPhotoURL` | `string?` | Avatars |
+| `status` | `CallStatus` | `"ringing" \| "accepted" \| "rejected" \| "ended" \| "busy" \| "cancelled" \| "missed"` |
+| `offer` | `RTCSessionDescriptionInit?` | WebRTC session description from caller |
+| `answer` | `RTCSessionDescriptionInit?` | WebRTC session description from receiver |
+| `createdAt` / `startedAt` / `endedAt` | `Timestamp?` | Call timestamps for timing/receipts |
+
+### Candidates Subcollection (`calls/{callId}/candidates`)
+To perform ICE candidate gathering and exchange, a subcollection is used. When a local candidate is found, it is written to:
+`calls/{callId}/candidates/{candidateId}` where the document has:
+- `candidate`: string (SDP text)
+- `sdpMid`: string | null
+- `sdpMLineIndex`: number | null
+- `senderId`: string (UID of applicant)
+- `createdAt`: Timestamp
+
+### Signaling & Traversal (`lib/webrtc.ts`)
+- **STUN Traversal**: Uses Google's free public STUN servers for NAT mapping. No TURN servers are configured.
+- **Client-Side ICE Candidate Filtering**: Subscriptions read `candidates/` and filter `senderId !== myUid` client-side to remain Spark compliant without requiring composite queries.
+
+### Calling Engine (`providers/CallProvider.tsx`)
+- **Global Listener**: Listens to `calls` where `receiverId == myUid && status == "ringing"`.
+- **Busy State**: If an incoming call is detected while already in a call, it is automatically marked `status: "busy"` to reject it.
+- **WebRTC Lifecycle**: Handles offer-answer generation, media stream capture, local track attachment, remote stream binding to programmatic `<audio>` outputs, and connection recovery states (`disconnected`/`failed` -> Reconnecting UI).
+- **Cleanup Routine**: Disposes of all local tracks, detaches remote audio outputs, closes the `RTCPeerConnection`, and cancels Firestore subscriptions to ensure zero memory leaks.
+
+### Audio Effects Synthesizer (`lib/audio-effects.ts`)
+- **Web Audio API**: Ringtone chimes are synthesized entirely in-memory using Web Audio `OscillatorNode` and `GainNode` patches, providing zero-latency ringers without requiring external media assets.
+
+### UI Overlays (`components/call/call-overlay.tsx`)
+- App-wide floating overlay displaying:
+  - **Outgoing Ringing Screen**: Pulsing rings and cancel controls.
+  - **Incoming Calling Popup**: Ringing animation and Accept/Decline action buttons.
+  - **Connected Active Call HUD**: Mute toggles, speaker visual buttons, call duration timer, and End Call trigger.
+  - **Unstable Connection Warns**: Actionable warning notifications shown when ICE connection state changes to `reconnecting`.
+
+

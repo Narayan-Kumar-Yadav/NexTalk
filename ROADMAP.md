@@ -21,19 +21,17 @@ graph TD
 
 ---
 
-## 🎙️ Loop 5 — Audio & Video Communication (Next Phase)
+## 🎙️ Loop 5 — Audio & Video Communication (In Progress / Partially Complete)
 
-The next major loop turns NexTalk from a high-fidelity chat client into a full-featured communication suite.
+We have successfully integrated secure, Spark-friendly 1-to-1 voice calling using WebRTC. Future additions to this suite include:
 
 - **Voice Messaging (Voice Notes)**:
   - Clean record UI in `MessageComposer` with visual waveform feedback.
   - In-chat voice player with playback speed controls (1×, 1.5×, 2×) and background playback.
   - E2E encrypted voice attachments.
-- **WebRTC Calling Suite**:
-  - 1-to-1 audio and video calls.
-  - Interactive ringing screens, call accept/decline HUD overlay.
-  - Secure signaling via Firestore or ephemeral WebSocket connection.
-  - Premium call controls (mute, camera flip, screen share).
+- **Video Calling**:
+  - Expanding the WebRTC HUD to support remote/local video frames.
+  - Mute camera controls, active-speaker layout swaps, and screen-sharing support.
 
 ---
 

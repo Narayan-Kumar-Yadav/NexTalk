@@ -1,11 +1,12 @@
 "use client";
 
 import Link from "next/link";
-import { ArrowLeft, Search, Info } from "lucide-react";
+import { ArrowLeft, Search, Info, Phone } from "lucide-react";
 import { initials } from "@/lib/utils";
 import { formatLastSeen } from "@/lib/time";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import type { PublicProfile } from "@/types/chat";
+import { useCall } from "@/hooks/use-call";
 
 interface Props {
   profile: PublicProfile | null;
@@ -15,6 +16,8 @@ interface Props {
 }
 
 export function ChatHeader({ profile, otherTyping, chatId, onSearchToggle }: Props) {
+  const { startCall, callState } = useCall();
+
   return (
     <header className="flex h-14 items-center gap-3 border-b border-border bg-surface px-3 sm:px-4 shrink-0">
       {/* mobile back to list */}
@@ -52,6 +55,17 @@ export function ChatHeader({ profile, otherTyping, chatId, onSearchToggle }: Pro
       </div>
 
       <div className="flex items-center gap-1.5 select-none">
+        {profile && (
+          <button
+            type="button"
+            onClick={() => startCall(profile.uid, profile)}
+            disabled={callState !== "idle"}
+            className="flex h-9 w-9 items-center justify-center rounded-full text-subtext transition-colors hover:bg-muted focus-ring disabled:opacity-40"
+            aria-label={`Call ${profile.displayName}`}
+          >
+            <Phone className="h-4.5 w-4.5" />
+          </button>
+        )}
         <button
           onClick={onSearchToggle}
           className="flex h-9 w-9 items-center justify-center rounded-full text-subtext transition-colors hover:bg-muted focus-ring"

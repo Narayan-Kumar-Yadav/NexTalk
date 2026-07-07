@@ -4,6 +4,20 @@ All notable changes to the NexTalk platform are documented here.
 
 ---
 
+## [v0.6.0] - 2026-07-07
+### Added
+- **Loop 5 — Voice Calling (WebRTC)**:
+  - 1-to-1 audio-only calls connecting users directly using WebRTC peer connections.
+  - Spark-compliant signaling infrastructure using Firestore (`calls/` collection and `candidates/` subcollection).
+  - Fully in-memory, synthesized calling tones (outgoing/incoming ringtones) using Web Audio API oscillators, avoiding external downloads.
+  - Floating responsive calling HUD overlay: outgoing ringing, incoming alert options (Accept/Decline), connection status flags, and call timer.
+  - Dynamic ICE candidate exchange and track attachments.
+  - Call controls: local microphone mute and visual speaker toggles.
+  - Call lifecycle cleanup: disposes of media tracks, closes RTCPeerConnections, and unbinds listeners on ends, cancels, or page closes.
+  - Connection indicator: monitors connection drop states and raises Reconnecting warnings.
+
+---
+
 ## [v0.5.0] - 2026-07-07
 ### Added
 - **Loop 4.5 Production Polish & UX Refinement**:
