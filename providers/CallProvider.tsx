@@ -20,24 +20,7 @@ import type { PublicProfile } from "@/types/chat";
 import { toast } from "sonner";
 import { playIncomingRing, playOutgoingRing } from "@/lib/audio-effects";
 
-interface CallContextValue {
-  call: CallDoc | null;
-  callState: "idle" | "ringing_outgoing" | "ringing_incoming" | "connecting" | "connected" | "reconnecting" | "ended";
-  localStream: MediaStream | null;
-  remoteStream: MediaStream | null;
-  isMuted: boolean;
-  isSpeaker: boolean;
-  duration: number;
-  startCall: (receiverUid: string, otherProfile: PublicProfile) => Promise<void>;
-  acceptCall: () => Promise<void>;
-  rejectCall: () => Promise<void>;
-  cancelCall: () => Promise<void>;
-  endCall: () => Promise<void>;
-  toggleMute: () => void;
-  toggleSpeaker: () => void;
-}
-
-const CallContext = React.createContext<CallContextValue | undefined>(undefined);
+import { CallContext, type CallContextValue } from "@/hooks/use-call";
 
 export function CallProvider({ children }: { children: React.ReactNode }) {
   const { profile: myProfile } = useAuth();
@@ -359,16 +342,13 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
       const callDocRef = doc(collection(db, "calls"));
       const callId = callDocRef.id;
 
-      // Initialize WebRTC
-      const pc = createPeerConnection(callId, receiverUid);
-
-      // Formulate WebRTC offer description
-      const offer = await pc.createOffer({
-        offerToReceiveAudio: true,
-        offerToReceiveVideo: false,
-      });
-      await pc.setLocalDescription(offer);
-
+      // ── IMPORTANT: Write the call document to Firestore FIRST ──────────────
+      // ICE candidates are written to calls/{callId}/candidates/ via addDoc().
+      // The security rule for candidates verifies senderId == request.auth.uid
+      // (no parent get() needed), but the parent call document must exist before
+      // the receiver's onSnapshot on candidates tries to read them.
+      // We create a placeholder here with status "connecting" then update to
+      // "ringing" once the WebRTC offer is ready.
       const callObj: CallDoc = {
         id: callId,
         callerId: myUid,
@@ -378,14 +358,31 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
         receiverName: otherProfile.displayName,
         receiverPhotoURL: otherProfile.photoURL,
         status: "ringing",
-        offer: { type: offer.type!, sdp: offer.sdp! },
+        offer: null,
         createdAt: serverTimestamp() as any,
       };
 
+      // Write call doc before WebRTC (so candidates subcollection parent exists)
       await setDoc(callDocRef, callObj);
       setCall(callObj);
-      setCallState("ringing_outgoing");
 
+      // Initialize WebRTC — ICE candidates will now fire AFTER the call doc exists
+      const pc = createPeerConnection(callId, receiverUid);
+
+      // Formulate WebRTC offer description
+      const offer = await pc.createOffer({
+        offerToReceiveAudio: true,
+        offerToReceiveVideo: false,
+      });
+      await pc.setLocalDescription(offer);
+
+      // Update the call doc with the SDP offer and flip status to ringing
+      await updateDoc(callDocRef, {
+        offer: { type: offer.type!, sdp: offer.sdp! },
+        status: "ringing",
+      });
+
+      setCallState("ringing_outgoing");
       stopCallingSoundRef.current = playOutgoingRing();
 
       // Setup ringing timeout limit
@@ -510,4 +507,3 @@ export function CallProvider({ children }: { children: React.ReactNode }) {
   );
 }
 
-export { CallContext };

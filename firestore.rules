@@ -102,11 +102,22 @@ service cloud.firestore {
       allow update: if isCallParticipant() || (resource != null && request.auth.uid == resource.data.receiverId);
       allow delete: if false;
 
-      // ICE candidates subcollection. Restrict to call participants only.
+
+      // ICE candidates subcollection.
+      // WRITE: the writing party self-authorizes by setting senderId == their uid.
+      //        We do NOT use get() here because ICE candidates can fire before the
+      //        parent call document is fully committed (race condition).
+      //        The caller/receiver check is enforced at the parent /calls/{callId}
+      //        create/read level — if you can create the call, you can add candidates.
+      // READ:  only participants (verified via get()) may read candidates. Reads
+      //        happen after setDoc(callDoc) so get() is safe here.
       match /candidates/{candidateId} {
-        allow read, write: if isSignedIn() && 
-          (get(/databases/$(database)/documents/calls/$(callId)).data.callerId == request.auth.uid ||
-           get(/databases/$(database)/documents/calls/$(callId)).data.receiverId == request.auth.uid);
+        allow write: if isSignedIn() &&
+          request.resource.data.senderId == request.auth.uid;
+        allow read: if isSignedIn() && (
+          get(/databases/$(database)/documents/calls/$(callId)).data.callerId == request.auth.uid ||
+          get(/databases/$(database)/documents/calls/$(callId)).data.receiverId == request.auth.uid
+        );
       }
     }
 

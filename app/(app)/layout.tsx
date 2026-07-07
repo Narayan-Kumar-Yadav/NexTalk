@@ -1,5 +1,3 @@
-"use client";
-
 import type { ReactNode } from "react";
 import { AppShell } from "@/components/shell/app-shell";
 import { CallProvider } from "@/providers/CallProvider";
